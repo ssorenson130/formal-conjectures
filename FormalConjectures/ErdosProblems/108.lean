@@ -151,10 +151,10 @@ private lemma four_le_girth_of_cliqueFree_not_acyclic {V : Type u} {G : SimpleGr
 
 /-- Acyclic graphs are forests (bipartite), hence 2-colorable. -/
 private lemma colorable_two_of_isAcyclic {V : Type u} {G : SimpleGraph V}
-    (hac : G.IsAcyclic) : G.Colorable 2 := by
-  -- A forest is bipartite: color each component by parity of distance from a root.
-  -- In Mathlib, this follows from: IsAcyclic → IsBipartite → Colorable 2.
-  sorry
+    (hac : G.IsAcyclic) : G.Colorable 2 :=
+  -- IsAcyclic.isBipartite : G.IsAcyclic → G.IsBipartite
+  -- IsBipartite is an abbrev for Colorable 2, so this is definitionally exact.
+  hac.isBipartite
 
 /-- **χ ≥ 3 + triangle-free → not acyclic**.
 χ(G) ≥ 3 means G is not 2-colorable. Acyclic graphs are 2-colorable (forests are bipartite).
@@ -189,6 +189,30 @@ private noncomputable def rodlPhi : ℕ → ℕ → ℕ
 @[simp] private lemma rodlPhi_succ_succ_succ (m n : ℕ) :
     rodlPhi (m + 3) n = (n - 1) ^ (rodlPhi (m + 2) n - 1) + 1 := rfl
 
+/-- The canonical inclusion from an induced subgraph into the ambient graph. -/
+private def induceIncl {V : Type u} (G : SimpleGraph V) (S : Set V) :
+    G.induce S →g G :=
+  ⟨Subtype.val, fun hadj => hadj⟩
+
+/-- For an injective graph homomorphism `f`, mapping a subgraph through `f` gives a
+subgraph whose coercion is isomorphic to the original coercion. -/
+private noncomputable def subgraph_map_coe_iso {V W : Type u} {G : SimpleGraph V}
+    {G' : SimpleGraph W} {f : G →g G'} (hf : Function.Injective f.toFun)
+    (H : G.Subgraph) : H.coe ≃g (H.map f).coe where
+  toEquiv := Equiv.Set.image f.toFun H.verts hf
+  map_rel_iff' {a} {b} := by
+    simp only [SimpleGraph.Subgraph.coe_adj, SimpleGraph.Subgraph.map_adj,
+               Relation.Map, Equiv.Set.image, Equiv.Set.imageOfInjOn]
+    constructor
+    · rintro ⟨p, q, hpq, hp, hq⟩
+      exact hf hp ▸ hf hq ▸ hpq
+    · intro h; exact ⟨a.val, b.val, h, rfl, rfl⟩
+
+private lemma rodlPhi_pos (m n : ℕ) : 0 < rodlPhi m n := by
+  match m with
+  | 0 | 1 | 2 => simp
+  | m + 3 => simp only [rodlPhi_succ_succ_succ]; omega
+
 /-- **Left neighborhood** L(v, G) = induced subgraph on predecessors of v. -/
 private abbrev leftNbhd {V : Type u} [LinearOrder V] (G : SimpleGraph V) (v : V) :
     SimpleGraph {u : V | u < v ∧ G.Adj u v} :=
@@ -218,42 +242,78 @@ private theorem rodl_with_clique : ∀ (m n : ℕ), 2 ≤ m →
       -- Base case m.succ = 2: φ(2,n) = 2, any graph with χ ≥ 2 has an edge = K₂.
       intro n _ V G _hV hchi
       left
-      -- Establish χ(G) ≥ 2 using rodlPhi 2 n = 2.
-      have hchi2 : (2 : ℕ∞) ≤ G.chromaticNumber := by
-        have hval : rodlPhi 2 n = 2 := rfl
-        exact_mod_cast hval ▸ hchi
-      -- χ(G) ≥ 2 → G is not 1-colorable → G has an edge.
-      have hnotcol1 : ¬G.Colorable 1 := by
-        intro hcol
-        exact absurd (hchi2.trans hcol.chromaticNumber_le) (by norm_num)
-      obtain ⟨u, v, huv⟩ : ∃ u v : V, G.Adj u v := by
-        by_contra hno; push_neg at hno
-        exact hnotcol1 ⟨SimpleGraph.Coloring.mk (fun _ => 0) (fun h => absurd h (hno _ _))⟩
+      -- χ(G) ≥ 2 ↔ G ≠ ⊥ ↔ G has an edge.
+      obtain ⟨u, v, huv⟩ := SimpleGraph.ne_bot_iff_exists_adj.mp
+        (SimpleGraph.two_le_chromaticNumber_iff_ne_bot.mp (by simpa using hchi))
       -- {u, v} is a 2-clique = K₂.
       haveI : DecidableEq V := Classical.decEq V
       exact ⟨{u, v}, by
-        constructor
-        · intro a ha b hb hab
-          sorry
-        · rw [Finset.card_insert_of_notMem]
-          · simp [Finset.mem_singleton, huv.ne]
-          · simp [Finset.mem_singleton, huv.ne]⟩
+        rw [SimpleGraph.isNClique_iff]
+        refine ⟨fun a ha b hb hab => ?_, Finset.card_pair huv.ne⟩
+        rw [Finset.mem_coe] at ha hb
+        simp only [Finset.mem_insert, Finset.mem_singleton] at ha hb
+        rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;>
+          first | exact absurd rfl hab | exact huv | exact huv.symm⟩
     | m + 2 =>
-      -- Inductive step: m.succ = m + 3. φ(m+3,n) = (n-1)^(φ(m+2,n)-1) + 1.
+      -- Inductive step: clique size m + 3. φ(m+3,n) = (n-1)^(φ(m+2,n)-1) + 1.
       intro n hm V G hV hchi
-      have ih' := @ih (m + 2) (by omega)
-      -- Fix a linear order on V and consider left neighborhoods L(v,G).
-      -- CASE 1: some v has χ(L(v,G)) ≥ φ(m+2,n).
-      --   IH gives either K_{m+2} ⊆ L(v,G) (then add v to get K_{m+3} ⊆ G)
-      --   or triangle-free H ⊆ L(v,G) ⊆ G with χ(H) ≥ n. Done.
-      -- CASE 2: χ(L(v,G)) < φ(m+2,n) for all v.
-      --   Color L(v,G) with ≤ φ(m+2,n)-1 colors.
-      --   Partition G's edges by the color of the smaller endpoint in its left neighborhood.
-      --   This gives φ(m+2,n)-1 edge classes. χ(G) ≥ (n-1)^(φ(m+2,n)-1)+1 > (n-1)^(φ(m+2,n)-1)
-      --   so Zykov gives some class E_i with χ((V,E_i)) ≥ n.
-      --   (V,E_i) is triangle-free: if u<v<w all in E_i, then u,v ∈ L(w,G) have color i →
-      --   they're in the same independent set → not adjacent → contradiction.
-      sorry
+      -- IH for clique size m + 2 with the same target chromatic number n.
+      have ih' := @ih n (by omega)
+      -- Fix a well-order on V to define left neighborhoods.
+      letI : LinearOrder V := IsWellOrder.linearOrder WellOrderingRel
+      -- Case 1: some vertex v has χ(L(v,G)) ≥ φ(m+2,n).
+      by_cases hcase : ∃ v : V, (rodlPhi (m + 2) n : ℕ∞) ≤ (leftNbhd G v).chromaticNumber
+      · obtain ⟨v, hv⟩ := hcase
+        -- L(v,G) is nonempty (otherwise χ = 0 < φ(m+2,n)).
+        have hV_L : Nonempty {u : V | u < v ∧ G.Adj u v} := by
+          by_contra hne
+          rw [not_nonempty_iff] at hne; haveI := hne
+          have hzero : (leftNbhd G v).chromaticNumber = 0 :=
+            SimpleGraph.chromaticNumber_eq_zero_of_isEmpty
+          rw [hzero] at hv
+          norm_cast at hv
+          exact absurd hv (by have := rodlPhi_pos (m + 2) n; omega)
+        -- Apply IH to L(v,G).
+        rcases ih' {u : V | u < v ∧ G.Adj u v} (leftNbhd G v) hV_L hv with
+            ⟨s, hs⟩ | ⟨H, hHfree, hHchi⟩
+        · -- Case 1a: K_{m+2} ⊆ L(v,G). Map to G and insert v to get K_{m+3}.
+          left
+          haveI : DecidableEq V := Classical.decEq V
+          -- Map the (m+2)-clique from the subtype to V.
+          have hs_G : G.IsNClique (m + 2) (s.map ⟨Subtype.val, Subtype.val_injective⟩) := by
+            rw [SimpleGraph.isNClique_iff]
+            refine ⟨?_, by rw [Finset.card_map]; exact hs.card_eq⟩
+            intro a ha b hb hab
+            rw [Finset.mem_coe, Finset.mem_map] at ha hb
+            obtain ⟨a', ha', rfl⟩ := ha
+            obtain ⟨b', hb', rfl⟩ := hb
+            exact hs.isClique (Finset.mem_coe.mpr ha') (Finset.mem_coe.mpr hb')
+                  (fun h => hab (congrArg Subtype.val h))
+          -- Insert v to get a (m+3)-clique.
+          -- (v ∉ s.map ... follows from looplessness + adjacency in IsNClique.insert)
+          exact ⟨insert v (s.map ⟨Subtype.val, Subtype.val_injective⟩),
+            hs_G.insert fun b hb => by
+              simp only [Finset.mem_map, Function.Embedding.coeFn_mk] at hb
+              obtain ⟨u, _, rfl⟩ := hb
+              exact u.property.2.symm⟩
+        · -- Case 1b: triangle-free H ⊆ L(v,G) with χ(H) ≥ n. Lift to subgraph of G.
+          right
+          -- φ is the inclusion G.induce S →g G; H.map φ is the lifted subgraph.
+          let φ := induceIncl G {u | u < v ∧ G.Adj u v}
+          -- H.coe ≃g (H.map φ).coe since φ.toFun = Subtype.val is injective.
+          have hiso := subgraph_map_coe_iso (f := φ) Subtype.val_injective H
+          exact ⟨H.map φ,
+            -- CliqueFree transfers backward through the embedding (H.map φ).coe ↪g H.coe.
+            SimpleGraph.CliqueFree.comap hiso.symm.toEmbedding hHfree,
+            -- chromaticNumber transfers forward through the hom H.coe →g (H.map φ).coe.
+            hHchi.trans (SimpleGraph.chromaticNumber_mono_of_hom
+              hiso.toEmbedding.toRelHom)⟩
+      · -- Case 2: χ(L(v,G)) < φ(m+2,n) for all v. Zykov coloring argument.
+        push_neg at hcase
+        right
+        -- TODO: partition G's edges by color class in left neighborhoods; Zykov gives
+        -- a triangle-free class with χ ≥ n.
+        sorry
 
 /- ### Section 4: Mycielski/Tutte and the corollary -/
 
