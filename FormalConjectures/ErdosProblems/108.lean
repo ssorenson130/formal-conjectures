@@ -19,6 +19,7 @@ import Mathlib.Combinatorics.SimpleGraph.Clique
 import Mathlib.Combinatorics.SimpleGraph.Girth
 import Mathlib.Combinatorics.SimpleGraph.Subgraph
 import Mathlib.Logic.Equiv.Fin.Basic
+import Mathlib.Algebra.BigOperators.Fin
 import Mathlib.Tactic.NormNum
 import FormalConjecturesForMathlib.Combinatorics.SimpleGraph.Coloring
 import FormalConjectures.Util.Answer
@@ -208,6 +209,23 @@ private noncomputable def subgraph_map_coe_iso {V W : Type u} {G : SimpleGraph V
       exact hf hp ▸ hf hq ▸ hpq
     · intro h; exact ⟨a.val, b.val, h, rfl, rfl⟩
 
+/-- The coe of `G.toSubgraph H h` is isomorphic to `H` via the identity on vertices. -/
+private noncomputable def toSubgraph_coe_iso {V : Type u} {G H : SimpleGraph V} (h : H ≤ G) :
+    (G.toSubgraph H h).coe ≃g H where
+  toEquiv := Equiv.subtypeUnivEquiv Set.mem_univ
+  map_rel_iff' := Iff.rfl
+
+/-- Product coloring: if each `f i` is `q`-colorable, then `⨆ i, f i` is `q^k`-colorable. -/
+private lemma colorable_iSup_of_colorable {V : Type u} (k : ℕ) {q : ℕ}
+    (f : Fin k → SimpleGraph V) (hf : ∀ i, (f i).Colorable q) :
+    (⨆ i, f i).Colorable (q ^ k) := by
+  have col : ∀ i, (f i).Coloring (Fin q) := fun i => Classical.choice (hf i)
+  refine ⟨SimpleGraph.Coloring.mk (fun v => finFunctionFinEquiv (fun i => col i v)) ?_⟩
+  intro u v hadj heq
+  rw [SimpleGraph.iSup_adj] at hadj
+  obtain ⟨i, hi⟩ := hadj
+  exact (col i).valid hi (congr_fun (finFunctionFinEquiv.injective heq) i)
+
 private lemma rodlPhi_pos (m n : ℕ) : 0 < rodlPhi m n := by
   match m with
   | 0 | 1 | 2 => simp
@@ -311,9 +329,131 @@ private theorem rodl_with_clique : ∀ (m n : ℕ), 2 ≤ m →
       · -- Case 2: χ(L(v,G)) < φ(m+2,n) for all v. Zykov coloring argument.
         push_neg at hcase
         right
-        -- TODO: partition G's edges by color class in left neighborhoods; Zykov gives
-        -- a triangle-free class with χ ≥ n.
-        sorry
+        -- Let k = φ(m+2,n) - 1, so φ(m+2,n) = k+1 and φ(m+3,n) = (n-1)^k + 1.
+        set k := rodlPhi (m + 2) n - 1 with hk_def
+        have hk1 : rodlPhi (m + 2) n = k + 1 :=
+          (Nat.succ_pred_eq_of_pos (rodlPhi_pos (m + 2) n)).symm
+        -- Each left neighborhood is k-colorable.
+        have hcol_k : ∀ v : V, (leftNbhd G v).Colorable k := fun v => by
+          apply SimpleGraph.chromaticNumber_le_iff_colorable.mp
+          have hv := hcase v
+          rw [show (rodlPhi (m + 2) n : ℕ∞) = (k : ℕ∞) + 1 by exact_mod_cast hk1] at hv
+          exact ENat.lt_add_one_iff (ENat.coe_ne_top k) |>.mp hv
+        -- Choose colorings col v for each v.
+        let col : ∀ v : V, (leftNbhd G v).Coloring (Fin k) := fun v => Classical.choice (hcol_k v)
+        -- Edge color: for edge u-v with u < v, the color is col v u.
+        -- (Well-defined and symmetric by proof irrelevance on Prop membership.)
+        let eColFun : ∀ {u v : V}, G.Adj u v → Fin k := fun {u v} huv =>
+          if h : u < v then col v ⟨u, h, huv⟩
+          else col u ⟨v, lt_of_le_of_ne (not_lt.mp h) (Ne.symm huv.ne), huv.symm⟩
+        -- eColFun is symmetric.
+        have eCol_symm : ∀ {u v : V} (huv : G.Adj u v), eColFun huv.symm = eColFun huv := by
+          intro u v huv
+          change (if h : v < u then col u ⟨v, h, huv.symm⟩
+                  else col v ⟨u, lt_of_le_of_ne (not_lt.mp h) (Ne.symm huv.symm.ne),
+                              huv.symm.symm⟩) =
+                 (if h : u < v then col v ⟨u, h, huv⟩
+                  else col u ⟨v, lt_of_le_of_ne (not_lt.mp h) (Ne.symm huv.ne), huv.symm⟩)
+          rcases lt_trichotomy u v with h | h | h
+          · rw [dif_pos h, dif_neg (not_lt.mpr h.le)]
+          · exact absurd h huv.ne
+          · rw [dif_neg (not_lt.mpr h.le), dif_pos h]
+        -- Define subgraphs Gi i for each color i: edges of G colored i.
+        let Gi : Fin k → SimpleGraph V := fun i =>
+          { Adj := fun u v => ∃ huv : G.Adj u v, eColFun huv = i
+            symm := fun {u v} ⟨huv, hi⟩ => ⟨huv.symm, by rw [eCol_symm huv]; exact hi⟩
+            loopless := fun {v} ⟨hvv, _⟩ => G.loopless v hvv }
+        -- G is the supremum of all Gi i.
+        have hG_eq : G = ⨆ i : Fin k, Gi i := by
+          ext u v
+          simp only [SimpleGraph.iSup_adj]
+          exact ⟨fun huv => ⟨eColFun huv, huv, rfl⟩, fun ⟨_, huv, _⟩ => huv⟩
+        -- Each Gi i is a spanning subgraph of G.
+        have hGi_le : ∀ i, Gi i ≤ G := fun i _ _ ⟨huv, _⟩ => huv
+        -- Each Gi i is triangle-free.
+        have hGi_free : ∀ i, (Gi i).CliqueFree 3 := by
+          intro i s hs
+          obtain ⟨a, b, c, hab, hac, hbc, hs_eq⟩ := Finset.card_eq_three.mp hs.card_eq
+          subst hs_eq
+          have hclique := hs.isClique
+          -- All three pairs adjacent in Gi i.
+          obtain ⟨Gab, eab⟩ : (Gi i).Adj a b :=
+            hclique (by simp) (by simp) hab
+          obtain ⟨Gac, eac⟩ : (Gi i).Adj a c :=
+            hclique (by simp) (by simp) hac
+          obtain ⟨Gbc, ebc⟩ : (Gi i).Adj b c :=
+            hclique (by simp) (by simp) hbc
+          -- Unfolding helper: when x < w, eColFun (G.Adj x w) = col w ⟨x, ·, ·⟩.
+          -- We split on the ordering of a, b, c to find the max vertex w.
+          -- For the max vertex w, col w assigns the same color i to two adjacent predecessors
+          -- of w, contradicting properness of col w.
+          -- Helper: when x < w and G.Adj x w, eColFun gives col w ⟨x, ...⟩.
+          have eColFun_lt : ∀ {x w : V} (hxw : G.Adj x w) (h : x < w),
+              eColFun hxw = col w ⟨x, h, hxw⟩ := fun {x w} hxw h => dif_pos h
+          -- Helper: when w < x and G.Adj x w, eColFun gives col x ⟨w, ...⟩.
+          have eColFun_gt : ∀ {x w : V} (hxw : G.Adj x w) (h : w < x),
+              eColFun hxw = col x ⟨w, h, hxw.symm⟩ := fun {x w} hxw h => by
+            change (if h' : x < w then _ else _) = _
+            rw [dif_neg (not_lt.mpr h.le)]
+          -- Find the max vertex and derive contradiction via col.
+          rcases le_total a b with hab_ord | hba_ord
+          · rcases le_total b c with hbc_ord | hcb_ord
+            · -- a ≤ b ≤ c; b ≠ c so b < c; a ≠ c so a < c. c is max.
+              have hbc_lt : b < c := lt_of_le_of_ne hbc_ord hbc
+              have hac_lt : a < c := lt_of_le_of_ne (hab_ord.trans hbc_ord) hac
+              have hca : col c ⟨a, hac_lt, Gac⟩ = i := eColFun_lt Gac hac_lt ▸ eac
+              have hcb : col c ⟨b, hbc_lt, Gbc⟩ = i := eColFun_lt Gbc hbc_lt ▸ ebc
+              exact absurd (hca.trans hcb.symm)
+                ((col c).valid (show (leftNbhd G c).Adj ⟨a, hac_lt, Gac⟩ ⟨b, hbc_lt, Gbc⟩ from Gab))
+            · -- a ≤ b and c ≤ b; a ≠ b so a < b; b ≠ c so c < b. b is max.
+              have hab_lt : a < b := lt_of_le_of_ne hab_ord hab
+              have hcb_lt : c < b := lt_of_le_of_ne hcb_ord (Ne.symm hbc)
+              have hba : col b ⟨a, hab_lt, Gab⟩ = i := eColFun_lt Gab hab_lt ▸ eab
+              have hbc' : col b ⟨c, hcb_lt, Gbc.symm⟩ = i := eColFun_gt Gbc hcb_lt ▸ ebc
+              exact absurd (hba.trans hbc'.symm)
+                ((col b).valid (show (leftNbhd G b).Adj ⟨a, hab_lt, Gab⟩ ⟨c, hcb_lt, Gbc.symm⟩ from Gac))
+          · rcases le_total a c with hac_ord | hca_ord
+            · -- b ≤ a and a ≤ c; a ≠ c so a < c; b ≤ a < c so b < c. c is max.
+              have hac_lt : a < c := lt_of_le_of_ne hac_ord hac
+              have hbc_lt : b < c := lt_of_le_of_ne (hba_ord.trans hac_ord) hbc
+              have hca : col c ⟨a, hac_lt, Gac⟩ = i := eColFun_lt Gac hac_lt ▸ eac
+              have hcb : col c ⟨b, hbc_lt, Gbc⟩ = i := eColFun_lt Gbc hbc_lt ▸ ebc
+              exact absurd (hca.trans hcb.symm)
+                ((col c).valid (show (leftNbhd G c).Adj ⟨a, hac_lt, Gac⟩ ⟨b, hbc_lt, Gbc⟩ from Gab))
+            · -- b ≤ a and c ≤ a; a ≠ b so b < a; a ≠ c so c < a. a is max.
+              have hba_lt : b < a := lt_of_le_of_ne hba_ord (Ne.symm hab)
+              have hca_lt : c < a := lt_of_le_of_ne hca_ord (Ne.symm hac)
+              have hab' : col a ⟨b, hba_lt, Gab.symm⟩ = i := eColFun_gt Gab hba_lt ▸ eab
+              have hac' : col a ⟨c, hca_lt, Gac.symm⟩ = i := eColFun_gt Gac hca_lt ▸ eac
+              exact absurd (hab'.trans hac'.symm)
+                ((col a).valid (show (leftNbhd G a).Adj ⟨b, hba_lt, Gab.symm⟩ ⟨c, hca_lt, Gac.symm⟩ from Gbc))
+        -- Find a color class with χ ≥ n.
+        obtain ⟨i, hi⟩ : ∃ i : Fin k, (n : ℕ∞) ≤ (Gi i).chromaticNumber := by
+          by_contra hcon
+          push_neg at hcon
+          -- Each Gi i is (n-1)-colorable.
+          have hGi_col : ∀ i : Fin k, (Gi i).Colorable (n - 1) := by
+            intro i
+            apply SimpleGraph.chromaticNumber_le_iff_colorable.mp
+            rcases n with _ | n'
+            · exact absurd (hcon i) (by simp)
+            · simp only [Nat.succ_sub_one]
+              exact ENat.lt_add_one_iff (ENat.coe_ne_top n') |>.mp (hcon i)
+          -- G is (n-1)^k-colorable by product coloring.
+          have hG_col : G.Colorable ((n - 1) ^ k) := hG_eq ▸
+            colorable_iSup_of_colorable k (Gi ·) hGi_col
+          -- But χ(G) ≥ φ(m+3,n) = (n-1)^k + 1 > (n-1)^k. Contradiction.
+          have hphi_eq : rodlPhi (m + 3) n = (n - 1) ^ k + 1 := by
+            simp only [rodlPhi_succ_succ_succ, hk1, Nat.add_sub_cancel]
+          have hbound : G.chromaticNumber ≤ ((n - 1) ^ k : ℕ) := hG_col.chromaticNumber_le
+          have hcontra := hchi.trans hbound
+          rw [hphi_eq] at hcontra
+          exact absurd hcontra (by norm_cast; omega)
+        -- Convert Gi i to a G-subgraph and transfer the properties.
+        exact ⟨G.toSubgraph (Gi i) (hGi_le i),
+          SimpleGraph.CliqueFree.comap (toSubgraph_coe_iso (hGi_le i)).toEmbedding (hGi_free i),
+          hi.trans (SimpleGraph.chromaticNumber_mono_of_hom
+            (toSubgraph_coe_iso (hGi_le i)).symm.toEmbedding.toRelHom)⟩
 
 /- ### Section 4: Mycielski/Tutte and the corollary -/
 
