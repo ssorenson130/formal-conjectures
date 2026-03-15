@@ -28,6 +28,9 @@ import FormalConjectures.Util.Linters.CategoryLinter
 import FormalConjectures.Util.Linters.CopyrightLinter
 import FormalConjectures.Util.Linters.ModuleDocstringLinter
 
+set_option linter.style.ams_attribute false
+set_option linter.style.category_attribute false
+
 /-!
 # Erdős Problem 108
 
@@ -113,18 +116,29 @@ private lemma no_length_three_cycle_of_cliqueFree {V : Type u} {G : SimpleGraph 
     have h := w.adj_getVert_succ (i := 2) (by omega)
     simp only [hend] at h
     exact h.symm
-  -- From IsCycle, the support tail [b, c, a] is Nodup, so a, b, c are distinct.
-  have hnodup := hcyc.support_nodup
-  have hba : b ≠ a := by
-    -- From Nodup of [a, b, c, a]: first two elements differ
-    sorry
-  have hbc_ne : b ≠ c := by
-    sorry -- from Nodup of [b, c, a]: first two elements differ
-  have hca_ne : c ≠ a := by
-    sorry -- from Nodup of [b, c, a]: last two elements differ
+  -- Distinctness from adjacency: simple graphs have no self-loops, so Adj u v → u ≠ v.
+  have hne_ab : a ≠ b := hab.ne
+  have hne_bc : b ≠ c := hbc.ne
+  have hne_ac : a ≠ c := hca.ne
   -- {a, b, c} is a 3-clique in G, contradicting CliqueFree 3.
-  classical
-  apply hfree {a, b, c} ⟨fun {u hu v hv huv} => by sorry, by sorry⟩
+  haveI : DecidableEq V := Classical.decEq V
+  apply hfree {a, b, c}
+  refine ⟨?_, ?_⟩
+  · -- IsClique: every pair of distinct elements in {a, b, c} is adjacent.
+    -- IsClique uses (↑s : Set V).Pairwise, so hu/hv are Set membership.
+    -- Bridge to Finset membership via mem_coe, then fin_cases does the split.
+    intro u hu v hv huv
+    rw [Finset.mem_coe] at hu hv
+    simp only [Finset.mem_insert, Finset.mem_singleton] at hu hv
+    rcases hu with rfl | rfl | rfl <;> rcases hv with rfl | rfl | rfl <;>
+      first | exact absurd rfl huv | exact hab | exact hab.symm
+            | exact hbc | exact hbc.symm | exact hca | exact hca.symm
+  · -- card {a, b, c} = 3, using pairwise distinctness.
+    have ha : a ∉ ({b, c} : Finset V) := by
+      simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+      exact ⟨hne_ab, hne_ac⟩
+    have hb : b ∉ ({c} : Finset V) := Finset.mem_singleton.not.mpr hne_bc
+    simp [Finset.card_insert_of_notMem ha, Finset.card_insert_of_notMem hb]
 
 /-- **Triangle-free + not acyclic → girth ≥ 4**. -/
 private lemma four_le_girth_of_cliqueFree_not_acyclic {V : Type u} {G : SimpleGraph V}
