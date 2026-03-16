@@ -567,7 +567,7 @@ private lemma mycielski_cliqueFree_three {V : Type*} {G : SimpleGraph V}
     exact mk_clique u₁ v₂ u₃
       (fun h => by subst h; exact G.loopless u₁ g1)
       (fun h => hac (congrArg _ h))
-      (fun h => by subst h; exact G.loopless u₃ g3)
+      (fun h => by subst h; exact G.loopless v₂ g3)
       g1.symm h2 g3
   | Sum.inr (Sum.inl v₁), Sum.inl u₂, Sum.inl u₃, h1, h2, h3 =>
     have g1 : G.Adj v₁ u₂ := h1
@@ -778,7 +778,7 @@ private lemma triangle_free_high_chi (n : ℕ) :
   let T : SimpleGraph W := (mycielskiIter n).comap emb
   refine ⟨W, T, ?_, ?_⟩
   · -- CliqueFree 3 transfers through comap with embedding
-    exact SimpleGraph.CliqueFree.comap ⟨emb, fun h => h⟩ (mycielskiIter_cliqueFree n)
+    exact SimpleGraph.CliqueFree.comap ⟨emb, Iff.rfl⟩ (mycielskiIter_cliqueFree n)
   · -- chromaticNumber > n: we have ¬(mycielskiIter n).Colorable (n+1)
     -- so ¬T.Colorable n (since Colorable n → Colorable (n+1) → contradiction).
     rw [SimpleGraph.lt_chromaticNumber_iff_not_colorable]
@@ -786,9 +786,9 @@ private lemma triangle_free_high_chi (n : ℕ) :
     apply mycielskiIter_not_colorable n
     -- T.Colorable n → (mycielskiIter n).Colorable n → Colorable (n+1) by mono
     -- T = (mycielskiIter n).comap emb, where emb = ULift.down
-    -- hom: T →g mycielskiIter n via ULift.down
+    -- hom: mycielskiIter n →g T via ULift.up (opposite direction: pulls T's coloring back)
     exact (SimpleGraph.Colorable.of_hom
-      (⟨emb, fun h => h⟩ : T →g mycielskiIter n) hcol).mono (by omega)
+      (⟨ULift.up, fun h => h⟩ : mycielskiIter n →g T) hcol).mono (by omega)
 
 /-- If `G` contains a clique `s` of size `m` and `T` is a triangle-free graph with `m` vertices
 and χ(T) ≥ n, then `G` has a triangle-free subgraph with χ ≥ n.
@@ -814,7 +814,9 @@ private lemma subgraph_of_clique_and_triangle_free {V : Type u} (G : SimpleGraph
     exact hs.isClique (Finset.mem_coe.mpr (e a).property) (Finset.mem_coe.mpr (e b).property) hne
   -- T.map f is a graph on V with edges only from T
   have hmap_le : T.map f ≤ G := by
-    intro u v ⟨a, b, hab, rfl, rfl⟩; exact f_map hab
+    intro u v ⟨a, b, hab, hau, hbv⟩
+    rw [←hau, ←hbv]
+    exact f_map hab
   let H := G.toSubgraph (T.map f) hmap_le
   refine ⟨H, ?_, ?_⟩
   · -- H.coe is CliqueFree 3
@@ -827,22 +829,22 @@ private lemma subgraph_of_clique_and_triangle_free {V : Type u} (G : SimpleGraph
       have hadj12 := ht_clique.isClique (by simp) (by simp) h12
       have hadj13 := ht_clique.isClique (by simp) (by simp) h13
       have hadj23 := ht_clique.isClique (by simp) (by simp) h23
-      obtain ⟨a, b1, hab1, rfl, rfl⟩ := hadj12
-      obtain ⟨a', c1, hac1, ha', rfl⟩ := hadj13
-      obtain ⟨b', c', hbc', hb', hc'⟩ := hadj23
-      have := f.injective ha'; have := f.injective hb'; have := f.injective hc'
-      subst_vars
-      apply hTfree {a, b1, c1}
+      obtain ⟨a, b, hab, rfl, rfl⟩ := hadj12
+      obtain ⟨a', c, hac, ha', rfl⟩ := hadj13
+      obtain ⟨b', c', hbc, hb', hc'⟩ := hadj23
+      rw [f.injective ha'] at hac
+      rw [f.injective hb', f.injective hc'] at hbc
+      apply hTfree {a, b, c}
       rw [SimpleGraph.isNClique_iff]
       refine ⟨?_, ?_⟩
       · intro x hx y hy hxy
         rw [Finset.mem_coe] at hx hy
         simp only [Finset.mem_insert, Finset.mem_singleton] at hx hy
         rcases hx with rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl <;>
-          first | exact absurd rfl hxy | exact hab1 | exact hab1.symm
-                | exact hac1 | exact hac1.symm | exact hbc' | exact hbc'.symm
+          first | exact absurd rfl hxy | exact hab | exact hab.symm
+                | exact hac | exact hac.symm | exact hbc | exact hbc.symm
       · simp [Finset.card_insert_of_notMem, Finset.mem_insert, Finset.mem_singleton,
-              hab1.ne, hac1.ne, hbc'.ne]
+              hab.ne, hac.ne, hbc.ne]
     exact SimpleGraph.CliqueFree.comap iso1.toEmbedding hmap_free
   · -- χ(H.coe) ≥ n
     calc (n : ℕ∞) ≤ T.chromaticNumber := hTchi
@@ -933,11 +935,11 @@ private lemma erdos_hajnal_triangle_free (k : ℕ) (hk : 2 ≤ k) :
       rw [Fintype.card_sum, Fintype.card_sum, Fintype.card_unit]
       omega
   -- Define T on ULift (mycielskiType k)
-  let T : SimpleGraph (ULift.{u} (mycielskiType k)) :=
-    (mycielskiIter k).comap (⟨ULift.down, ULift.down_injective⟩ : ULift.{u} (mycielskiType k) ↪ _)
-  have hemb : ULift.{u} (mycielskiType k) ↪ mycielskiType k :=
+  let hemb : ULift.{u} (mycielskiType k) ↪ mycielskiType k :=
     ⟨ULift.down, ULift.down_injective⟩
-  have hTfree : T.CliqueFree 3 := SimpleGraph.CliqueFree.comap hemb (mycielskiIter_cliqueFree k)
+  let T : SimpleGraph (ULift.{u} (mycielskiType k)) := (mycielskiIter k).comap hemb
+  have hTfree : T.CliqueFree 3 := SimpleGraph.CliqueFree.comap
+    ⟨hemb, Iff.rfl⟩ (mycielskiIter_cliqueFree k)
   have hTchi : (k : ℕ∞) ≤ T.chromaticNumber := by
     rw [show (k : ℕ∞) = ((k : ℕ) : ℕ∞) from rfl]
     rw [SimpleGraph.le_chromaticNumber_iff_not_colorable (by omega : (k : ℕ) ≠ 0)]
