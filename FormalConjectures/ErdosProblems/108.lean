@@ -457,24 +457,402 @@ private theorem rodl_with_clique : ∀ (m n : ℕ), 2 ≤ m →
 
 /- ### Section 4: Mycielski/Tutte and the corollary -/
 
+/-- **Mycielski graph**: given a simple graph G on V, the Mycielski graph on V ⊕ V ⊕ Unit
+extends G by adding shadow vertices and a special vertex w.
+- Original vertices keep their adjacency.
+- Shadow(v) is adjacent to all original neighbors of v.
+- All shadows are adjacent to the special vertex w. -/
+private def mycielskiAdj {V : Type*} (G : SimpleGraph V) :
+    (V ⊕ V ⊕ Unit) → (V ⊕ V ⊕ Unit) → Prop
+  | Sum.inl u, Sum.inl v => G.Adj u v
+  | Sum.inl u, Sum.inr (Sum.inl v) => G.Adj v u
+  | Sum.inr (Sum.inl v), Sum.inl u => G.Adj v u
+  | Sum.inr (Sum.inl _), Sum.inr (Sum.inr ()) => True
+  | Sum.inr (Sum.inr ()), Sum.inr (Sum.inl _) => True
+  | _, _ => False
+
+private lemma mycielskiAdj_symm {V : Type*} {G : SimpleGraph V} (x y : V ⊕ V ⊕ Unit) :
+    mycielskiAdj G x y → mycielskiAdj G y x := by
+  intro h
+  match x, y, h with
+  | Sum.inl u, Sum.inl v, h => exact G.symm h
+  | Sum.inl u, Sum.inr (Sum.inl v), h => exact h
+  | Sum.inr (Sum.inl v), Sum.inl u, h => exact h
+  | Sum.inr (Sum.inl _), Sum.inr (Sum.inr ()), _ => trivial
+  | Sum.inr (Sum.inr ()), Sum.inr (Sum.inl _), _ => trivial
+
+private lemma mycielskiAdj_loopless {V : Type*} {G : SimpleGraph V} (x : V ⊕ V ⊕ Unit) :
+    ¬mycielskiAdj G x x := by
+  match x with
+  | Sum.inl v => exact G.loopless v
+  | Sum.inr (Sum.inl _) => exact False.elim
+  | Sum.inr (Sum.inr ()) => exact False.elim
+
+private def mycielski {V : Type*} (G : SimpleGraph V) : SimpleGraph (V ⊕ V ⊕ Unit) where
+  Adj := mycielskiAdj G
+  symm _ _ := mycielskiAdj_symm _ _
+  loopless _ := mycielskiAdj_loopless _
+
+-- Helper lemmas for mycielski adjacency
+private lemma mycielski_adj_inl_inl {V : Type*} {G : SimpleGraph V} {u v : V} :
+    (mycielski G).Adj (Sum.inl u) (Sum.inl v) ↔ G.Adj u v := Iff.rfl
+
+private lemma mycielski_adj_inl_shadow {V : Type*} {G : SimpleGraph V} {u v : V} :
+    (mycielski G).Adj (Sum.inl u) (Sum.inr (Sum.inl v)) ↔ G.Adj v u := Iff.rfl
+
+private lemma mycielski_adj_shadow_inl {V : Type*} {G : SimpleGraph V} {v u : V} :
+    (mycielski G).Adj (Sum.inr (Sum.inl v)) (Sum.inl u) ↔ G.Adj v u := Iff.rfl
+
+private lemma mycielski_adj_shadow_w {V : Type*} {G : SimpleGraph V} {v : V} :
+    (mycielski G).Adj (Sum.inr (Sum.inl v)) (Sum.inr (Sum.inr ())) ↔ True := Iff.rfl
+
+private lemma mycielski_adj_w_shadow {V : Type*} {G : SimpleGraph V} {v : V} :
+    (mycielski G).Adj (Sum.inr (Sum.inr ())) (Sum.inr (Sum.inl v)) ↔ True := Iff.rfl
+
+private lemma mycielski_not_adj_shadow_shadow {V : Type*} {G : SimpleGraph V} {u v : V} :
+    ¬(mycielski G).Adj (Sum.inr (Sum.inl u)) (Sum.inr (Sum.inl v)) := False.elim
+
+private lemma mycielski_not_adj_w_inl {V : Type*} {G : SimpleGraph V} {v : V} :
+    ¬(mycielski G).Adj (Sum.inr (Sum.inr ())) (Sum.inl v) := False.elim
+
+private lemma mycielski_not_adj_inl_w {V : Type*} {G : SimpleGraph V} {v : V} :
+    ¬(mycielski G).Adj (Sum.inl v) (Sum.inr (Sum.inr ())) := False.elim
+
+/-- The Mycielski construction preserves triangle-freeness. -/
+private lemma mycielski_cliqueFree_three {V : Type*} {G : SimpleGraph V}
+    (hG : G.CliqueFree 3) : (mycielski G).CliqueFree 3 := by
+  classical
+  intro s hs
+  obtain ⟨a, b, c, hab, hac, hbc, hs_eq⟩ := Finset.card_eq_three.mp hs.card_eq
+  subst hs_eq
+  have hcliq := hs.isClique
+  have h1 : (mycielski G).Adj a b := hcliq (by simp) (by simp) hab
+  have h2 : (mycielski G).Adj a c := hcliq (by simp) (by simp) hac
+  have h3 : (mycielski G).Adj b c := hcliq (by simp) (by simp) hbc
+  -- Helper to build 3-cliques in G from three pairwise-adjacent G-vertices
+  have mk_clique : ∀ x y z : V, x ≠ y → x ≠ z → y ≠ z →
+      G.Adj x y → G.Adj x z → G.Adj y z → False := by
+    intro x y z hxy hxz hyz hgxy hgxz hgyz
+    apply hG {x, y, z}
+    rw [SimpleGraph.isNClique_iff]
+    refine ⟨?_, ?_⟩
+    · intro p hp q hq hpq
+      rw [Finset.mem_coe] at hp hq
+      simp only [Finset.mem_insert, Finset.mem_singleton] at hp hq
+      rcases hp with rfl | rfl | rfl <;> rcases hq with rfl | rfl | rfl <;>
+        first | exact absurd rfl hpq | exact hgxy | exact hgxy.symm
+              | exact hgxz | exact hgxz.symm | exact hgyz | exact hgyz.symm
+    · simp [Finset.card_insert_of_notMem, Finset.mem_insert, Finset.mem_singleton,
+            hxy, hxz, hyz]
+  -- Exhaustive case analysis.
+  -- After matching, mycielskiAdj reduces: inl-inl to G.Adj, inl-shadow to G.Adj,
+  -- shadow-shadow to False, w-inl to False, shadow-w to True.
+  match a, b, c, h1, h2, h3 with
+  | Sum.inl u₁, Sum.inl u₂, Sum.inl u₃, h1, h2, h3 =>
+    exact mk_clique u₁ u₂ u₃
+      (fun h => hab (congrArg _ h)) (fun h => hac (congrArg _ h)) (fun h => hbc (congrArg _ h))
+      h1 h2 h3
+  | Sum.inl u₁, Sum.inl u₂, Sum.inr (Sum.inl v₃), h1, h2, h3 =>
+    -- After match reduction: h1 : G.Adj u₁ u₂, h2 : G.Adj v₃ u₁, h3 : G.Adj v₃ u₂
+    have g2 : G.Adj v₃ u₁ := h2
+    have g3 : G.Adj v₃ u₂ := h3
+    exact mk_clique u₁ u₂ v₃
+      (fun h => hab (congrArg _ h))
+      (fun h => by subst h; exact G.loopless u₁ g2)
+      (fun h => by subst h; exact G.loopless u₂ g3)
+      h1 g2.symm g3.symm
+  | Sum.inl u₁, Sum.inr (Sum.inl v₂), Sum.inl u₃, h1, h2, h3 =>
+    have g1 : G.Adj v₂ u₁ := h1
+    have g3 : G.Adj v₂ u₃ := h3
+    exact mk_clique u₁ v₂ u₃
+      (fun h => by subst h; exact G.loopless u₁ g1)
+      (fun h => hac (congrArg _ h))
+      (fun h => by subst h; exact G.loopless u₃ g3)
+      g1.symm h2 g3
+  | Sum.inr (Sum.inl v₁), Sum.inl u₂, Sum.inl u₃, h1, h2, h3 =>
+    have g1 : G.Adj v₁ u₂ := h1
+    have g2 : G.Adj v₁ u₃ := h2
+    exact mk_clique v₁ u₂ u₃
+      (fun h => by subst h; exact G.loopless v₁ g1)
+      (fun h => by subst h; exact G.loopless v₁ g2)
+      (fun h => hbc (congrArg _ h))
+      g1 g2 h3
+  -- Two shadows are never adjacent (mycielskiAdj reduces to False)
+  | Sum.inr (Sum.inl _), Sum.inr (Sum.inl _), _, h1, _, _ => exact h1.elim
+  | Sum.inr (Sum.inl _), _, Sum.inr (Sum.inl _), _, h2, _ =>
+    exact (show False from h2).elim
+  | Sum.inl _, Sum.inr (Sum.inl _), Sum.inr (Sum.inl _), _, _, h3 => exact h3.elim
+  -- w is not adjacent to originals (mycielskiAdj reduces to False)
+  | Sum.inr (Sum.inr ()), Sum.inl _, _, h1, _, _ => exact h1.elim
+  | Sum.inl _, Sum.inr (Sum.inr ()), _, h1, _, _ => exact h1.elim
+  | Sum.inr (Sum.inr ()), _, Sum.inl _, _, h2, _ => exact h2.elim
+  | _, Sum.inr (Sum.inr ()), Sum.inl _, _, _, h3 => exact h3.elim
+  | Sum.inl _, _, Sum.inr (Sum.inr ()), _, h2, _ => exact h2.elim
+  | _, Sum.inl _, Sum.inr (Sum.inr ()), _, _, h3 => exact h3.elim
+  -- Two w's: impossible (distinct)
+  | Sum.inr (Sum.inr ()), Sum.inr (Sum.inr ()), _, _, _, _ => exact hab rfl
+  | Sum.inr (Sum.inr ()), _, Sum.inr (Sum.inr ()), _, _, _ => exact hac rfl
+  | _, Sum.inr (Sum.inr ()), Sum.inr (Sum.inr ()), _, _, _ => exact hbc rfl
+
+/-- If G is k-colorable, then mycielski G is (k+1)-colorable.
+Color originals and shadows with castSucc(c v), color w with Fin.last k. -/
+private lemma mycielski_colorable_succ {V : Type*} {G : SimpleGraph V}
+    {k : ℕ} (hc : G.Colorable k) :
+    (mycielski G).Colorable (k + 1) := by
+  obtain ⟨c⟩ := hc
+  let col : V ⊕ V ⊕ Unit → Fin (k + 1) := fun x => match x with
+    | Sum.inl v => Fin.castSucc (c v)
+    | Sum.inr (Sum.inl v) => Fin.castSucc (c v)
+    | Sum.inr (Sum.inr ()) => Fin.last k
+  refine ⟨SimpleGraph.Coloring.mk col ?_⟩
+  intro x y hadj heq
+  match x, y, hadj with
+  | Sum.inl u, Sum.inl v, hadj =>
+    have : c u = c v := Fin.castSucc_injective k (show col (Sum.inl u) = col (Sum.inl v) from heq)
+    exact c.valid hadj this
+  | Sum.inl u, Sum.inr (Sum.inl v), hadj =>
+    have : c v = c u := Fin.castSucc_injective k (show col (Sum.inr (Sum.inl v)) = col (Sum.inl u) from heq.symm)
+    exact c.valid (G.symm (hadj : G.Adj v u)) this.symm
+  | Sum.inr (Sum.inl v), Sum.inl u, hadj =>
+    have : c v = c u := Fin.castSucc_injective k (show col (Sum.inr (Sum.inl v)) = col (Sum.inl u) from heq)
+    exact c.valid (G.symm (hadj : G.Adj v u)) this.symm
+  | Sum.inr (Sum.inl v), Sum.inr (Sum.inr ()), _ =>
+    exact absurd (show Fin.castSucc (c v) = Fin.last k from heq) (Fin.castSucc_ne_last _)
+  | Sum.inr (Sum.inr ()), Sum.inr (Sum.inl v), _ =>
+    exact absurd (show Fin.castSucc (c v) = Fin.last k from heq.symm) (Fin.castSucc_ne_last _)
+
+/-- If G is not k-colorable, then mycielski G is not (k+1)-colorable (folding argument). -/
+private lemma mycielski_not_colorable_succ {V : Type*} {G : SimpleGraph V}
+    {k : ℕ} (hG : ¬G.Colorable k) :
+    ¬(mycielski G).Colorable (k + 1) := by
+  intro ⟨c⟩
+  apply hG
+  -- c : (V ⊕ V ⊕ Unit) → Fin (k+1) is a proper coloring of mycielski G.
+  -- Let j = c(w). All shadows have color ≠ j (since shadow adj w).
+  set j := c (Sum.inr (Sum.inr ())) with hj_def
+  have shadow_ne_j : ∀ v : V, c (Sum.inr (Sum.inl v)) ≠ j := by
+    intro v heq
+    exact c.valid (show (mycielski G).Adj (Sum.inr (Sum.inl v)) (Sum.inr (Sum.inr ())) from
+      trivial) heq
+  have inl_ne_of_adj : ∀ {u v : V}, G.Adj u v → c (Sum.inl u) ≠ c (Sum.inl v) := by
+    intro u v hadj heq
+    exact c.valid (show (mycielski G).Adj (Sum.inl u) (Sum.inl v) from hadj) heq
+  have shadow_ne_inl_of_adj : ∀ {v u : V}, G.Adj v u →
+      c (Sum.inr (Sum.inl v)) ≠ c (Sum.inl u) := by
+    intro v u hadj heq
+    exact c.valid (show (mycielski G).Adj (Sum.inr (Sum.inl v)) (Sum.inl u) from hadj) heq
+  -- Folding: define c' : V → Fin k using predAbove j.
+  -- For each v: pick c(inl v) if ≠ j, else c(shadow v) (which is ≠ j).
+  -- Then apply j.predAbove to map Fin(k+1)\{j} → Fin k injectively.
+  -- But actually predAbove is for castSucc, not arbitrary j.
+  -- Use a simpler approach: define the folding color and show properness.
+  -- We need a retraction Fin(k+1) \ {j} → Fin k that's injective.
+  -- Fin.succAbove (Fin.castSucc⁻¹ j) ... no, let's use a concrete approach.
+  -- Given j : Fin (k+1), define retract : (i : Fin (k+1)) → i ≠ j → Fin k as follows:
+  -- If i < j: retract i = i.castPred (since i < j ≤ k, so i < k, so i : Fin k)
+  -- If i > j: retract i = i.pred (since i > 0)
+  -- This is injective on its domain.
+  -- Actually, just use the `Fin.predAbove` approach properly.
+  -- Fin.predAbove p i : Fin n, where p : Fin n, i : Fin (n+1).
+  -- It equals castPred i if i ≤ castSucc p, and pred i if castSucc p < i.
+  -- The key property: for i ≠ castSucc p, succAbove_predAbove gives back i.
+  -- So predAbove is injective on {i | i ≠ castSucc p}.
+  -- But j might not be of the form castSucc p for any p.
+  -- Actually: j : Fin (k+1). If j = Fin.last k, we can use castPred on everything.
+  -- If j < Fin.last k (i.e. j.val < k), then j = Fin.castSucc j' for j' : Fin k with j'.val = j.val.
+  -- Hmm, let's just define the retraction directly.
+  -- Simplest: use Equiv.subtypeEquivFinType or manual construction.
+  -- Actually, for any j : Fin (k+1), the map
+  --   retract i (hi : i ≠ j) := if i < j then ⟨i.val, ...⟩ else ⟨i.val - 1, ...⟩
+  -- is a valid injection Fin(k+1)\{j} → Fin k.
+  let retract : ∀ (i : Fin (k + 1)), i ≠ j → Fin k := fun i hi =>
+    if h : i.val < j.val then
+      ⟨i.val, by omega⟩
+    else
+      ⟨i.val - 1, by
+        have : i.val ≠ j.val := Fin.val_ne_of_ne hi
+        have : i.val < k + 1 := i.isLt
+        omega⟩
+  have retract_inj : ∀ {i₁ i₂ : Fin (k + 1)} (h₁ : i₁ ≠ j) (h₂ : i₂ ≠ j),
+      retract i₁ h₁ = retract i₂ h₂ → i₁ = i₂ := by
+    intro i₁ i₂ h₁ h₂ heq
+    simp only [retract] at heq
+    split_ifs at heq with h1 h2 h2
+    · exact Fin.ext (Fin.mk.inj heq)
+    · exfalso
+      have : i₁.val = i₂.val - 1 := Fin.mk.inj heq
+      have : i₂.val ≠ j.val := Fin.val_ne_of_ne h₂
+      omega
+    · exfalso
+      have : i₁.val - 1 = i₂.val := Fin.mk.inj heq
+      have : i₁.val ≠ j.val := Fin.val_ne_of_ne h₁
+      omega
+    · have : i₁.val - 1 = i₂.val - 1 := Fin.mk.inj heq
+      have h1' : i₁.val ≠ j.val := Fin.val_ne_of_ne h₁
+      have h2' : i₂.val ≠ j.val := Fin.val_ne_of_ne h₂
+      exact Fin.ext (by omega)
+  -- Define the folded coloring
+  let pick : V → Fin (k + 1) := fun v =>
+    if c (Sum.inl v) = j then c (Sum.inr (Sum.inl v)) else c (Sum.inl v)
+  have pick_ne_j : ∀ v, pick v ≠ j := by
+    intro v
+    simp only [pick]
+    split_ifs with h
+    · exact shadow_ne_j v
+    · exact h
+  let c' : V → Fin k := fun v => retract (pick v) (pick_ne_j v)
+  -- Show c' is a proper coloring of G
+  refine ⟨SimpleGraph.Coloring.mk c' ?_⟩
+  intro u v hadj heq
+  -- c'(u) = c'(v) means retract(pick u) = retract(pick v),
+  -- so by injectivity, pick u = pick v.
+  have hpick_eq : pick u = pick v := retract_inj (pick_ne_j u) (pick_ne_j v) heq
+  -- Case analysis on whether c(inl u) = j and c(inl v) = j
+  simp only [pick] at hpick_eq
+  split_ifs at hpick_eq with hu hv hv
+  · -- Both c(inl u) = j and c(inl v) = j
+    -- c(shadow u) = c(shadow v). But shadow u adj inl v (since G.Adj u v and c(inl v) = j...
+    -- Actually shadow_u adj inl_v iff G.Adj u v. So c(shadow u) ≠ c(inl v) = j.
+    -- shadow_v adj inl_u iff G.Adj v u. So c(shadow v) ≠ c(inl u) = j.
+    -- But also: from G.Adj u v, inl u adj inl v in mycielski G, so c(inl u) ≠ c(inl v).
+    -- But hu : c(inl u) = j, hv : c(inl v) = j. Contradiction!
+    exact inl_ne_of_adj hadj (hu.trans hv.symm)
+  · -- c(inl u) = j, c(inl v) ≠ j. pick u = c(shadow u), pick v = c(inl v).
+    -- So c(shadow u) = c(inl v). But shadow_u adj inl_v (G.Adj u v),
+    -- so c(shadow u) ≠ c(inl v). Contradiction.
+    exact shadow_ne_inl_of_adj hadj hpick_eq
+  · -- c(inl u) ≠ j, c(inl v) = j. pick u = c(inl u), pick v = c(shadow v).
+    -- c(inl u) = c(shadow v). But shadow_v adj inl_u (G.Adj v u),
+    -- so c(shadow v) ≠ c(inl u). Contradiction.
+    exact shadow_ne_inl_of_adj hadj.symm hpick_eq.symm
+  · -- c(inl u) ≠ j, c(inl v) ≠ j. pick u = c(inl u), pick v = c(inl v).
+    -- c(inl u) = c(inl v). But inl u adj inl v (G.Adj u v), contradiction.
+    exact inl_ne_of_adj hadj hpick_eq
+
+/-- Iterated Mycielski types. -/
+private def mycielskiType : ℕ → Type
+  | 0 => Fin 2
+  | n + 1 => mycielskiType n ⊕ mycielskiType n ⊕ Unit
+
+private noncomputable instance mycielskiType_fintype : ∀ n, Fintype (mycielskiType n)
+  | 0 => (inferInstance : Fintype (Fin 2))
+  | n + 1 => @instFintypeSum _ _ (mycielskiType_fintype n)
+      (@instFintypeSum _ _ (mycielskiType_fintype n) inferInstance)
+
+/-- Iterated Mycielski graph. -/
+private def mycielskiIter : ∀ n : ℕ, SimpleGraph (mycielskiType n)
+  | 0 => SimpleGraph.completeGraph (Fin 2)
+  | n + 1 => mycielski (mycielskiIter n)
+
+private lemma mycielskiIter_cliqueFree : ∀ n, (mycielskiIter n).CliqueFree 3
+  | 0 => by
+    intro s hs
+    have hcard := hs.card_eq
+    have hle := @Finset.card_le_univ (mycielskiType 0) (mycielskiType_fintype 0) s
+    change Finset.card s ≤ @Fintype.card (Fin 2) inferInstance at hle
+    simp at hle
+    omega
+  | n + 1 => mycielski_cliqueFree_three (mycielskiIter_cliqueFree n)
+
+private lemma mycielskiIter_colorable : ∀ n, (mycielskiIter n).Colorable (n + 2)
+  | 0 => by
+    show (SimpleGraph.completeGraph (Fin 2)).Colorable 2
+    exact ⟨SimpleGraph.Coloring.mk id (fun h heq => h.ne heq)⟩
+  | n + 1 => mycielski_colorable_succ (mycielskiIter_colorable n)
+
+private lemma mycielskiIter_not_colorable : ∀ n, ¬(mycielskiIter n).Colorable (n + 1)
+  | 0 => by
+    show ¬(SimpleGraph.completeGraph (Fin 2)).Colorable 1
+    intro ⟨c⟩
+    exact c.valid (by decide : (SimpleGraph.completeGraph (Fin 2)).Adj 0 1)
+      (Subsingleton.elim (c 0) (c 1))
+  | n + 1 => mycielski_not_colorable_succ (mycielskiIter_not_colorable n)
+
 /-- **Mycielski/Tutte**: for every n, there exists a triangle-free graph with chromatic number > n.
-Not yet in Mathlib; Mycielski's iterative construction or Tutte's odd-subdivision works. -/
+Proved via the iterated Mycielski construction. -/
 private lemma triangle_free_high_chi (n : ℕ) :
     ∃ (W : Type u) (T : SimpleGraph W), T.CliqueFree 3 ∧ (n : ℕ∞) < T.chromaticNumber := by
-  sorry
+  -- Use T = mycielskiIter n lifted to universe u via ULift.
+  let W := ULift.{u} (mycielskiType n)
+  let emb : W ↪ mycielskiType n := ⟨ULift.down, ULift.down_injective⟩
+  let T : SimpleGraph W := (mycielskiIter n).comap emb
+  refine ⟨W, T, ?_, ?_⟩
+  · -- CliqueFree 3 transfers through comap with embedding
+    exact SimpleGraph.CliqueFree.comap ⟨emb, fun h => h⟩ (mycielskiIter_cliqueFree n)
+  · -- chromaticNumber > n: we have ¬(mycielskiIter n).Colorable (n+1)
+    -- so ¬T.Colorable n (since Colorable n → Colorable (n+1) → contradiction).
+    rw [SimpleGraph.lt_chromaticNumber_iff_not_colorable]
+    intro hcol
+    apply mycielskiIter_not_colorable n
+    -- T.Colorable n → (mycielskiIter n).Colorable n → Colorable (n+1) by mono
+    -- T = (mycielskiIter n).comap emb, where emb = ULift.down
+    -- hom: T →g mycielskiIter n via ULift.down
+    exact (SimpleGraph.Colorable.of_hom
+      (⟨emb, fun h => h⟩ : T →g mycielskiIter n) hcol).mono (by omega)
 
-/-- If `G` contains `Kₘ` (clique `s` of size `m`) and `T` is triangle-free with `m` vertices
+/-- If `G` contains a clique `s` of size `m` and `T` is a triangle-free graph with `m` vertices
 and χ(T) ≥ n, then `G` has a triangle-free subgraph with χ ≥ n.
 Proof: `T` embeds into the clique `s` (any graph on `m` vertices embeds into Kₘ). -/
 private lemma subgraph_of_clique_and_triangle_free {V : Type u} (G : SimpleGraph V)
-    {m : ℕ} (s : Finset V) (hs : G.IsNClique m s)
+    {n m : ℕ} (s : Finset V) (hs : G.IsNClique m s)
     {W : Type u} [Fintype W] (T : SimpleGraph W) (hTfree : T.CliqueFree 3)
-    (hTcard : Fintype.card W = m) (hTchi : (2 : ℕ∞) ≤ T.chromaticNumber) :
-    ∃ H : G.Subgraph, H.coe.CliqueFree 3 ∧ (2 : ℕ∞) ≤ H.coe.chromaticNumber := by
-  -- Get a bijection W ≃ s (since |W| = m = |s|).
-  -- T embeds into G|_s since s is a clique (all pairs adjacent).
-  -- Pull back the chromatic number via the graph homomorphism.
-  sorry
+    (hTcard : Fintype.card W = m) (hTchi : (n : ℕ∞) ≤ T.chromaticNumber) :
+    ∃ H : G.Subgraph, H.coe.CliqueFree 3 ∧ (n : ℕ∞) ≤ H.coe.chromaticNumber := by
+  classical
+  -- Get a bijection W ≃ ↥s (since Fintype.card W = m = s.card).
+  have hcard : Fintype.card W = Fintype.card ↥(s : Set V) := by
+    rw [hTcard]; simp [hs.card_eq]
+  let e : W ≃ ↥(s : Set V) := Fintype.equivOfCardEq hcard
+  -- Build the embedding f : W ↪ V
+  let f : W ↪ V := ⟨fun w => (e w : V), by
+    intro a b hab; exact e.injective (Subtype.val_injective hab)⟩
+  -- f maps T-edges to G-edges since s is a clique
+  have f_map : ∀ {a b : W}, T.Adj a b → G.Adj (f a) (f b) := by
+    intro a b hab
+    have hne : (e a : V) ≠ (e b : V) := by
+      intro h; exact hab.ne (e.injective (Subtype.val_injective h))
+    exact hs.isClique (Finset.mem_coe.mpr (e a).property) (Finset.mem_coe.mpr (e b).property) hne
+  -- T.map f is a graph on V with edges only from T
+  have hmap_le : T.map f ≤ G := by
+    intro u v ⟨a, b, hab, rfl, rfl⟩; exact f_map hab
+  let H := G.toSubgraph (T.map f) hmap_le
+  refine ⟨H, ?_, ?_⟩
+  · -- H.coe is CliqueFree 3
+    have iso1 := toSubgraph_coe_iso hmap_le
+    -- (T.map f).CliqueFree 3: any 3-clique in T.map f pulls back to one in T
+    have hmap_free : (T.map f).CliqueFree 3 := by
+      intro t ht_clique
+      obtain ⟨u1, u2, u3, h12, h13, h23, ht_eq⟩ := Finset.card_eq_three.mp ht_clique.card_eq
+      subst ht_eq
+      have hadj12 := ht_clique.isClique (by simp) (by simp) h12
+      have hadj13 := ht_clique.isClique (by simp) (by simp) h13
+      have hadj23 := ht_clique.isClique (by simp) (by simp) h23
+      obtain ⟨a, b1, hab1, rfl, rfl⟩ := hadj12
+      obtain ⟨a', c1, hac1, ha', rfl⟩ := hadj13
+      obtain ⟨b', c', hbc', hb', hc'⟩ := hadj23
+      have := f.injective ha'; have := f.injective hb'; have := f.injective hc'
+      subst_vars
+      apply hTfree {a, b1, c1}
+      rw [SimpleGraph.isNClique_iff]
+      refine ⟨?_, ?_⟩
+      · intro x hx y hy hxy
+        rw [Finset.mem_coe] at hx hy
+        simp only [Finset.mem_insert, Finset.mem_singleton] at hx hy
+        rcases hx with rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl <;>
+          first | exact absurd rfl hxy | exact hab1 | exact hab1.symm
+                | exact hac1 | exact hac1.symm | exact hbc' | exact hbc'.symm
+      · simp [Finset.card_insert_of_notMem, Finset.mem_insert, Finset.mem_singleton,
+              hab1.ne, hac1.ne, hbc'.ne]
+    exact SimpleGraph.CliqueFree.comap iso1.toEmbedding hmap_free
+  · -- χ(H.coe) ≥ n
+    calc (n : ℕ∞) ≤ T.chromaticNumber := hTchi
+      _ ≤ (T.map f).chromaticNumber := by
+          apply SimpleGraph.chromaticNumber_mono_of_hom
+          -- The canonical embedding T ↪g T.map f gives a hom T →g T.map f
+          exact (SimpleGraph.Embedding.map f T).toHom
+      _ ≤ (G.toSubgraph (T.map f) hmap_le).coe.chromaticNumber := by
+          apply SimpleGraph.chromaticNumber_mono_of_hom
+          exact (toSubgraph_coe_iso hmap_le).symm.toEmbedding.toRelHom
 
 /-- **Erdős-Hajnal corollary**: for every k ≥ 2, there exists f such that χ(G) ≥ f implies G
 has a triangle-free subgraph with χ ≥ k. This combines Rödl's theorem with Mycielski's. -/
@@ -482,7 +860,98 @@ private lemma erdos_hajnal_triangle_free (k : ℕ) (hk : 2 ≤ k) :
     ∃ (f : ℕ), ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V),
     (f : ℕ∞) ≤ G.chromaticNumber →
     ∃ H : G.Subgraph, H.coe.CliqueFree 3 ∧ (k : ℕ∞) ≤ H.coe.chromaticNumber := by
-  sorry
+  -- Use Rödl's theorem with m = 3 (looking for K₃ = triangle, or triangle-free subgraph with χ ≥ k)
+  -- rodl_with_clique 3 k (3 ≤ 3, 2 ≤ k) gives: φ(3,k) threshold, and for χ(G) ≥ φ(3,k):
+  --   either K₃ in G, or triangle-free H with χ(H) ≥ k.
+  -- But K₃ in G doesn't directly help (3 vertices is too small to embed high-χ triangle-free).
+  -- We need a different approach.
+  -- Use rodl_with_clique with large enough m.
+  -- For m ≥ 4: either K_m in G, or CliqueFree(m-1) subgraph with χ ≥ k.
+  -- If CliqueFree(m-1) and m-1 ≥ 3, then CliqueFree 3 (since m-1-clique-free → 3-clique-free for m-1 ≥ 3).
+  -- Wait, CliqueFree(m-1) means no (m-1)-clique, not no 3-clique. CliqueFree 3 means no 3-clique.
+  -- CliqueFree(m-1) does NOT imply CliqueFree 3 for m-1 > 3.
+  -- So we need m = 4: rodl_with_clique 4 k gives CliqueFree 3 or K₄.
+  -- For K₄: embed a triangle-free graph with 4 vertices and χ ≥ k... but 4-vertex triangle-free
+  -- has χ ≤ 2, which is < k for k ≥ 3.
+  -- So we need to iterate: use rodl_with_clique 4 k first, if K₄ found, use rodl_with_clique 5 f₄...
+  -- Actually the statement of rodl_with_clique gives CliqueFree(m-1) not CliqueFree 3.
+  -- Let me re-read the statement.
+  -- rodl_with_clique m n 2≤m: φ(m,n) ≤ χ(G) → (∃ K_m in G) ∨ (∃ H, H.CliqueFree 3 ∧ n ≤ χ(H))
+  -- Wait, let me re-read the actual statement in the file...
+  -- From line 248: rodl_with_clique m n 2≤m: ... →
+  --   (∃ s, G.IsNClique m s) ∨ (∃ H, H.coe.CliqueFree 3 ∧ (n : ℕ∞) ≤ H.coe.chromaticNumber)
+  -- So it already gives CliqueFree 3! Not CliqueFree(m-1). Let me verify...
+  -- Looking at lines 373-374: hGi_free proves CliqueFree 3 for each color class.
+  -- And in Case 1b (line 325): CliqueFree.comap transfers CliqueFree 3 from H to H.map φ.
+  -- So yes, rodl_with_clique already gives triangle-free (CliqueFree 3) subgraphs.
+  -- So we just need: either K_m in G (and then embed T into K_m), or done.
+  -- For the K_m case: we need a triangle-free T with m vertices and χ(T) ≥ k.
+  -- Get T from triangle_free_high_chi k: χ(T) > k, |V(T)| = some m₀.
+  -- Then use rodl_with_clique m₀ k: either K_{m₀} (embed T to get triangle-free χ ≥ k) or done.
+  -- But m₀ must be finite... mycielskiType k is finite (it's built from Fin 2, ⊕, Unit).
+  -- And we need Fintype.card (mycielskiType k) = m₀.
+  -- Actually, we need to be more careful. triangle_free_high_chi gives W : Type u which is
+  -- ULift (mycielskiType k). We need a Fintype instance on W.
+  -- ULift of Fintype is Fintype. ✓
+  -- Let me try a direct approach: use rodl_with_clique with m large enough.
+  -- For the K_m case, use subgraph_of_clique_and_triangle_free.
+  -- Get T from Mycielski: triangle-free, Fintype, χ(T) ≥ k, card = m₀.
+  -- Set m = m₀. Use rodl_with_clique m k (need 2 ≤ m).
+  -- For m₀ ≥ 2: mycielskiIter k has ≥ 2 vertices (Fin 2 at base).
+  -- ULift preserves card. So Fintype.card (ULift (mycielskiType k)) ≥ 2. ✓
+  -- f = rodlPhi m k.
+  -- Actually we need the clique to have exactly m vertices, not just m₀ vertices.
+  -- The output of rodl_with_clique m k gives K_m (m-clique). ✓
+  -- So: either triangle-free H with χ ≥ k (done!), or K_m.
+  -- For K_m: use subgraph_of_clique_and_triangle_free with T, |T| = m, χ(T) ≥ k.
+  -- But we need χ(T) ≥ k (as ℕ∞). From mycielskiIter: ¬Colorable (k+1), so χ > k+1 > k? No.
+  -- mycielskiIter_not_colorable k : ¬(mycielskiIter k).Colorable (k+1)
+  -- This means χ(mycielskiIter k) > k+1? No, it means χ > k+1 is wrong.
+  -- ¬Colorable (k+1) means χ > k+1? Let's check:
+  -- lt_chromaticNumber_iff_not_colorable: n < χ ↔ ¬Colorable n
+  -- So ¬Colorable(k+1) ↔ k+1 < χ. So χ ≥ k+2 > k. ✓
+  -- Actually wait: we want χ(T) ≥ k (as (k : ℕ∞) ≤ T.chromaticNumber).
+  -- From ¬Colorable(k+1): (k+1) < χ(T), so k < k+1 ≤ χ(T)? No, k+1 < χ(T).
+  -- k < k+1 < χ(T) → k < χ(T) → (k : ℕ∞) < χ(T) → (k : ℕ∞) ≤ χ(T). ✓
+  -- Great. Now: we use ULift (mycielskiType k) as W.
+  -- Fintype.card (ULift (mycielskiType k)) = Fintype.card (mycielskiType k).
+  -- Set m₀ = Fintype.card (ULift (mycielskiType k)).
+  -- Need 2 ≤ m₀.
+  -- mycielskiType 0 = Fin 2, card = 2. For k ≥ 1, card grows. For k = 0, card = 2.
+  -- So m₀ ≥ 2 always.
+  set m₀ := Fintype.card (ULift.{u} (mycielskiType k))
+  have hm₀_ge2 : 2 ≤ m₀ := by
+    simp only [m₀, Fintype.card_ulift]
+    suffices h : ∀ n, 2 ≤ @Fintype.card (mycielskiType n) (mycielskiType_fintype n) from h k
+    intro n
+    induction n with
+    | zero => show 2 ≤ @Fintype.card (Fin 2) inferInstance; simp
+    | succ n ih =>
+      show 2 ≤ @Fintype.card (mycielskiType n ⊕ mycielskiType n ⊕ Unit)
+        (@instFintypeSum _ _ (mycielskiType_fintype n)
+          (@instFintypeSum _ _ (mycielskiType_fintype n) inferInstance))
+      rw [Fintype.card_sum, Fintype.card_sum, Fintype.card_unit]
+      omega
+  -- Define T on ULift (mycielskiType k)
+  let T : SimpleGraph (ULift.{u} (mycielskiType k)) :=
+    (mycielskiIter k).comap (⟨ULift.down, ULift.down_injective⟩ : ULift.{u} (mycielskiType k) ↪ _)
+  have hemb : ULift.{u} (mycielskiType k) ↪ mycielskiType k :=
+    ⟨ULift.down, ULift.down_injective⟩
+  have hTfree : T.CliqueFree 3 := SimpleGraph.CliqueFree.comap hemb (mycielskiIter_cliqueFree k)
+  have hTchi : (k : ℕ∞) ≤ T.chromaticNumber := by
+    rw [show (k : ℕ∞) = ((k : ℕ) : ℕ∞) from rfl]
+    rw [SimpleGraph.le_chromaticNumber_iff_not_colorable (by omega : (k : ℕ) ≠ 0)]
+    intro hcol
+    apply mycielskiIter_not_colorable k
+    exact (SimpleGraph.Colorable.of_hom
+      ⟨ULift.up, fun {a b} h => h⟩ hcol).mono (by omega)
+  have hTcard : Fintype.card (ULift.{u} (mycielskiType k)) = m₀ := rfl
+  -- Use Rödl's theorem with clique size m₀
+  refine ⟨rodlPhi m₀ k, fun V G hV hchi => ?_⟩
+  rcases rodl_with_clique m₀ k hm₀_ge2 V G hV hchi with ⟨s, hs⟩ | ⟨H, hHfree, hHchi⟩
+  · -- K_{m₀} in G. Embed T into it.
+    exact subgraph_of_clique_and_triangle_free G s hs T hTfree hTcard hTchi
+  · exact ⟨H, hHfree, hHchi⟩
 
 /- ### Main theorem -/
 
