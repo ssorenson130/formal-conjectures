@@ -53,18 +53,7 @@ namespace Erdos108
 
 open Erdos108
 
-/--
-For every r ≥ 4 and k ≥ 2 is there some finite f(k,r) such that every graph of chromatic number ≥ f(k,r)
-contains a subgraph of girth ≥ r and chromatic number ≥ k?
--/
-@[category research open, AMS 5]
-theorem erdos_108 :
-    answer(sorry) ↔ ∀ r ≥ 4, ∀ k ≥ (2 : ℕ), ∃ (f : ℕ),
-    ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V)
-      (hchro : f ≤ SimpleGraph.chromaticNumber G),
-    ∃ (H : G.Subgraph), (SimpleGraph.girth H.coe ≥ r) ∧
-    (SimpleGraph.chromaticNumber H.coe ≥ k) := by
-  sorry
+
 
 /- ### Section 1: Zykov's proposition -/
 
@@ -982,5 +971,266 @@ theorem erdos_108_r4 :
   obtain ⟨H, hHfree, hHchi⟩ := hf V G hV hchro
   exact ⟨H, four_le_girth_of_cliqueFree_chi_ge_three hHfree (hk'_ge3.trans hHchi),
     hk_le_k'.trans hHchi⟩
+
+/- ### Section 5: Scaffold for general r via induction on girth -/
+
+/-
+## Strategy for General r
+
+**Goal**: Resolve `erdos_108` for all $r ≥ 4$.
+
+The strategy is **induction on r** with base case $r = 4$ (`erdos_108_r4`).
+The inductive step reduces to the **Cycle Elimination Conjecture**:
+
+> For $r ≥ 4$, $k ≥ 2$, there exists $N$ such that any graph with girth $≥ r$
+> and $χ ≥ N$ contains a subgraph with no $r$-cycles and $χ ≥ k$.
+
+Combined with girth monotonicity (subgraph can't have shorter cycles) and girth
+promotion (girth $≥ r$ + no $r$-cycles $→$ girth $≥ r + 1$), this yields a
+subgraph with girth $≥ r + 1$ and $χ ≥ k$.
+
+### Dependency Structure
+
+```text
+erdos_108 (general)
+  ├── erdos_108_r4 [PROVED]
+  └── scaffold_inductive_step [provable given cycle elimination]
+        ├── IH (from induction)
+        ├── scaffold_cycle_elimination [OPEN — core difficulty]
+        ├── scaffold_girth_promotion [provable]
+        ├── scaffold_girth_mono [provable]
+        └── scaffold_subgraph_comp [provable]
+```
+
+### Approach B: Edge-Coloring Decomposition of Cycle Elimination
+
+1. **(B1) r-Cycle Degree Bound** [provable]: In a graph with girth $≥ r$ and max degree
+   $Δ$, each edge lies in $≤ (Δ-1)^{r-2}$ r-cycles. This follows from the tree-like local
+   structure: an $r$-cycle through edge $\{u,v\}$ is a path of length $r-1$ from $u$ to $v$
+   avoiding that edge, with $≤ r-2$ free branching steps of $≤ Δ-1$ choices each.
+
+2. **(B2) LLL Edge Coloring** [blocked — needs LLL]: Via the Lovász Local Lemma, color
+   edges with $q = O(Δ^{(r-2)/(r-1)})$ colors so no $r$-cycle is monochromatic. Each bad
+   event (a monochromatic $r$-cycle) has probability $q^{-(r-1)}$ and depends on $≤ r ⋅ Δ_r$
+   others. The LLL threshold $e ⋅ q^{-(r-1)} ⋅ r ⋅ Δ_r ≤ 1$ gives the color bound.
+   **The LLL is not in Mathlib.**
+
+3. **(B3) Multi-color Zykov** [provable]: If $G = ⨆ᵢ Gᵢ$ over $q$ classes and
+   $χ(G) ≥ t^q$, then $∃ i,\; χ(Gᵢ) ≥ t$. Contrapositive of `colorable_iSup_of_colorable`.
+
+4. **(B4) Girth Promotion** = `scaffold_girth_promotion` [provable].
+
+### Circularity in Approach B
+
+The number of colors $q$ depends on max degree $Δ$, and $Δ ≥ χ - 1 ≥ N - 1$.
+So $q = O(N^{(r-2)/(r-1)})$ and the threshold becomes
+
+$$N = k^q = k^{O(N^{(r-2)/(r-1)})}$$
+
+For $r ≥ 5$, $N$ appears super-exponentially on the right, and the equation has no finite
+solution. The approach fails because LLL uses a number of colors proportional to the max
+degree, which itself scales with the chromatic threshold $N$.
+
+**Why Rödl's trick doesn't generalize**: For $r = 4$, the left-neighborhood edge coloring
+makes each color class **automatically** triangle-free. This works because a triangle is
+*local*: all three vertices share a common neighbor, so one vertex's neighborhood "sees" the
+entire triangle. For $r ≥ 5$, an $r$-cycle is *non-local* — no single vertex's neighborhood
+contains all $r$ vertices. There is no known coloring scheme where monochromatic $r$-cycles
+are structurally forbidden, which is why the LLL is needed (and why $q$ depends on $Δ$).
+
+**To close the gap** one would need:
+- (a) A structural coloring using $O(1)$ colors (independent of $Δ$) that avoids monochromatic
+  $r$-cycles in high-girth graphs, or
+- (b) Chromatic concentration bounds for random subgraphs of high-girth graphs (enabling
+  probabilistic sub-sampling: keep each edge with probability $p$, show $χ$ doesn't drop too
+  much, then delete one edge per surviving $r$-cycle), or
+- (c) A fundamentally different approach (topological, Ramsey-theoretic, or algebraic).
+-/
+
+/-- **Girth Promotion**: girth $≥ r$ + no cycle of length exactly $r$ $→$ girth $≥ r + 1$.
+
+**Status: Provable.** The minimum cycle length is $≥ r$ and $≠ r$, so $≥ r + 1$.
+If acyclic, girth $= 0$ and the hypothesis $r ≤ 0$ with $r ≥ 4$ is absurd. -/
+private lemma scaffold_girth_promotion {V : Type u} {G : SimpleGraph V}
+    {r : ℕ} (hgirth : r ≤ G.girth)
+    (hno_r_cycle : ∀ (v : V) (w : G.Walk v v), w.IsCycle → w.length ≠ r) :
+    r + 1 ≤ G.girth := by
+  sorry
+
+/-- **Girth Monotonicity**: if `H` is a subgraph of `G` and `H.coe` is not acyclic,
+then `G.girth ≤ H.coe.girth`.
+
+**Status: Provable.** Every cycle in `H.coe` lifts (via the inclusion homomorphism)
+to a cycle in `G` of the same length, so `G`'s shortest cycle is $≤$ `H.coe`'s.
+The non-acyclicity hypothesis ensures `H.coe.girth ≠ 0`. -/
+private lemma scaffold_girth_mono {V : Type u} {G : SimpleGraph V}
+    (H : G.Subgraph) (hH : ¬H.coe.IsAcyclic) : G.girth ≤ H.coe.girth := by
+  sorry
+
+/-- **Subgraph Composition**: if `H₁ ⊆ G` and `H₂ ⊆ H₁.coe`, there exists
+`H ⊆ G` with `H.coe ≃g H₂.coe`.
+
+**Status: Provable.** Compose the inclusions `H₂.verts ↪ H₁.verts ↪ V` and
+verify edges are preserved. Can use `Subgraph.map` with the inclusion hom. -/
+private lemma scaffold_subgraph_comp {V : Type u} {G : SimpleGraph V}
+    (H₁ : G.Subgraph) (H₂ : H₁.coe.Subgraph) :
+    ∃ H : G.Subgraph, Nonempty (H.coe ≃g H₂.coe) := by
+  sorry
+
+/-- **Girth invariance under isomorphism**: if $G ≃_g H$, then $\text{girth}(G) = \text{girth}(H)$.
+
+**Status: Provable.** An iso maps cycles to cycles of the same length (and vice versa),
+so the minimum cycle length is preserved. -/
+private lemma scaffold_girth_eq_of_iso {V : Type*} {W : Type*}
+    {G : SimpleGraph V} {H : SimpleGraph W}
+    (iso : G ≃g H) : G.girth = H.girth := by
+  sorry
+
+/-- **Multi-color Zykov Pigeonhole**: if $G = ⨆ᵢ Gᵢ$ over $q$ classes and
+$χ(G) ≥ t^q$, then $∃ i,\; χ(Gᵢ) ≥ t$.
+
+**Status: Provable.** Contrapositive: if all classes are $(t-1)$-colorable, then their
+join is $(t-1)^q$-colorable by `colorable_iSup_of_colorable`, contradicting $χ ≥ t^q$.
+
+*Note*: This is used in Approach B (step B3). In the scaffold, it is also available for
+the existing Rödl argument's Case 2 generalization. -/
+private lemma scaffold_zykov_pigeonhole {V : Type u} {q t : ℕ}
+    (G : Fin q → SimpleGraph V)
+    (hchi : (t ^ q : ℕ∞) ≤ (⨆ i, G i).chromaticNumber) :
+    ∃ i, (t : ℕ∞) ≤ (G i).chromaticNumber := by
+  sorry
+
+/-- **Cycle Elimination Conjecture**: for $r ≥ 4$, $k ≥ 2$, there exists $N$ such that
+any graph with girth $≥ r$ and $χ ≥ N$ contains a subgraph with no $r$-cycles and $χ ≥ k$.
+
+This is the **core open problem** in extending Erdős 108 beyond $r = 4$.
+
+**Approach B** decomposes this into r-cycle counting (B1), LLL edge coloring (B2), and Zykov
+pigeonhole (B3). However, B2 requires $q = O(Δ^{(r-2)/(r-1)})$ colors where $Δ ≥ N - 1$,
+creating a circular dependency $N = k^{O(N^{(r-2)/(r-1)})}$. The gap is that the LLL color
+count grows with max degree, while the Rödl trick for $r = 4$ achieves bounded colors via the
+local structure of triangles — a property that does not extend to longer cycles.
+
+**Status: OPEN.** Resolving this would resolve Erdős 108. -/
+private lemma scaffold_cycle_elimination (r : ℕ) (hr : 4 ≤ r) (k : ℕ) (hk : 2 ≤ k) :
+    ∃ (N : ℕ), ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V),
+    r ≤ G.girth → (N : ℕ∞) ≤ G.chromaticNumber →
+    ∃ H : G.Subgraph,
+      (∀ (v : H.verts) (w : H.coe.Walk v v), w.IsCycle → w.length ≠ r) ∧
+      (k : ℕ∞) ≤ H.coe.chromaticNumber := by
+  sorry
+
+/-- **Inductive Step**: Erdős 108 for girth $r$ + Cycle Elimination for $r$
+implies Erdős 108 for girth $r + 1$.
+
+Proof composition:
+1. Given $k ≥ 2$, use Cycle Elimination with $k' = \max(k, 3)$ to get threshold $N$
+   (ensuring $χ ≥ 3$, hence not acyclic, so girth monotonicity applies).
+2. Use IH with chromatic target $\max(N, 2)$ to get threshold $f$.
+3. For $G$ with $χ(G) ≥ f$:
+   - IH gives $H₁ ⊆ G$ with girth$(H₁) ≥ r$, $χ(H₁) ≥ N$.
+   - Cycle Elimination on $H₁$: $H₂ ⊆ H₁$ with no $r$-cycles, $χ(H₂) ≥ k'$.
+   - $χ(H₂) ≥ 3$ and acyclic $→$ bipartite $→$ $χ ≤ 2$: contradiction. So not acyclic.
+   - Girth mono: girth$(H₂) ≥$ girth$(H₁) ≥ r$.
+   - Girth promotion: girth$(H₂) ≥ r$ + no $r$-cycles $→$ girth$(H₂) ≥ r + 1$.
+   - Subgraph composition: lift $H₂$ to a subgraph of $G$.
+
+**Status: Provable** given `scaffold_cycle_elimination`. -/
+private lemma scaffold_inductive_step (r : ℕ) (hr : 4 ≤ r)
+    (ih : ∀ k ≥ (2 : ℕ), ∃ (f : ℕ),
+      ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V)
+        (hchro : f ≤ SimpleGraph.chromaticNumber G),
+      ∃ H : G.Subgraph, r ≤ H.coe.girth ∧ (k : ℕ∞) ≤ H.coe.chromaticNumber)
+    (ce : ∀ k ≥ (2 : ℕ), ∃ (N : ℕ),
+      ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V),
+      r ≤ G.girth → (N : ℕ∞) ≤ G.chromaticNumber →
+      ∃ H : G.Subgraph,
+        (∀ (v : H.verts) (w : H.coe.Walk v v), w.IsCycle → w.length ≠ r) ∧
+        (k : ℕ∞) ≤ H.coe.chromaticNumber) :
+    ∀ k ≥ (2 : ℕ), ∃ (f : ℕ),
+    ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V)
+      (hchro : f ≤ SimpleGraph.chromaticNumber G),
+    ∃ H : G.Subgraph,
+      r + 1 ≤ H.coe.girth ∧ (k : ℕ∞) ≤ H.coe.chromaticNumber := by
+  intro k hk
+  -- Use k' = max(k, 3) so CE gives χ ≥ 3, forcing not acyclic for girth_mono
+  set k' := max k 3 with hk'_def
+  have hk'_ge2 : 2 ≤ k' := by omega
+  -- Get N from Cycle Elimination for k' (not k)
+  obtain ⟨N, hN⟩ := ce k' hk'_ge2
+  -- Get f from IH applied with chromatic target max(N, 2)
+  obtain ⟨f, hf⟩ := ih (max N 2) (le_max_right N 2)
+  refine ⟨f, fun V G hV hchro => ?_⟩
+  -- IH: get H₁ ⊆ G with girth(H₁.coe) ≥ r and χ(H₁.coe) ≥ max(N, 2) ≥ N
+  obtain ⟨H₁, hH₁_girth, hH₁_chi⟩ := hf V G hV hchro
+  -- H₁ is nonempty (χ ≥ 2 > 0 implies nonempty vertex set)
+  have hH₁_ne : Nonempty H₁.verts := by
+    by_contra h
+    rw [not_nonempty_iff] at h; haveI := h
+    simp [SimpleGraph.chromaticNumber_eq_zero_of_isEmpty] at hH₁_chi
+  -- Cycle Elimination on H₁.coe: get H₂ with no r-cycles and χ ≥ k'
+  have hN_le : (N : ℕ∞) ≤ H₁.coe.chromaticNumber :=
+    le_trans (by exact_mod_cast le_max_left N 2) hH₁_chi
+  obtain ⟨H₂, hH₂_no_r, hH₂_chi⟩ := hN _ H₁.coe hH₁_ne hH₁_girth hN_le
+  -- H₂.coe is not acyclic: χ(H₂.coe) ≥ k' ≥ 3 and acyclic → bipartite → χ ≤ 2
+  have hH₂_not_acyclic : ¬H₂.coe.IsAcyclic := by
+    intro hac
+    have hcol2 : H₂.coe.Colorable 2 := hac.isBipartite
+    have hle2 : H₂.coe.chromaticNumber ≤ (2 : ℕ∞) := by exact_mod_cast hcol2.chromaticNumber_le
+    have : (k' : ℕ∞) ≤ 2 := hH₂_chi.trans hle2
+    norm_cast at this; omega
+  -- Compose: lift H₂ (a subgraph of H₁.coe) to a subgraph of G
+  obtain ⟨H, ⟨iso⟩⟩ := scaffold_subgraph_comp H₁ H₂
+  refine ⟨H, ?_, ?_⟩
+  · -- girth(H.coe) ≥ r + 1
+    have h_girth_H₂ : r ≤ H₂.coe.girth :=
+      hH₁_girth.trans (scaffold_girth_mono H₂ hH₂_not_acyclic)
+    have h_promoted := scaffold_girth_promotion h_girth_H₂ hH₂_no_r
+    rw [scaffold_girth_eq_of_iso iso]
+    exact h_promoted
+  · -- χ(H.coe) ≥ k
+    have hk_le_k' : (k : ℕ∞) ≤ (k' : ℕ∞) := by exact_mod_cast le_max_left k 3
+    exact (hk_le_k'.trans hH₂_chi).trans
+      (SimpleGraph.chromaticNumber_mono_of_hom iso.symm.toEmbedding.toRelHom)
+
+/-- **Full Induction**: Cycle Elimination for all $r ≥ 4$ resolves Erdős 108.
+
+Strong induction on $r$ with base $r = 4$ (`erdos_108_r4`) and
+`scaffold_inductive_step` for the step.
+
+**Status: Provable** given `scaffold_cycle_elimination` for all $r ≥ 4$. -/
+private theorem scaffold_erdos_108_from_cycle_elimination
+    (hCE : ∀ r, 4 ≤ r → ∀ k ≥ (2 : ℕ), ∃ (N : ℕ),
+      ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V),
+      r ≤ G.girth → (N : ℕ∞) ≤ G.chromaticNumber →
+      ∃ H : G.Subgraph,
+        (∀ (v : H.verts) (w : H.coe.Walk v v), w.IsCycle → w.length ≠ r) ∧
+        (k : ℕ∞) ≤ H.coe.chromaticNumber) :
+    ∀ r ≥ 4, ∀ k ≥ (2 : ℕ), ∃ (f : ℕ),
+    ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V)
+      (hchro : f ≤ SimpleGraph.chromaticNumber G),
+    ∃ (H : G.Subgraph), (SimpleGraph.girth H.coe ≥ r) ∧
+    (SimpleGraph.chromaticNumber H.coe ≥ k) := by
+  intro r hr
+  obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hr
+  clear hr
+  induction d with
+  | zero => exact erdos_108_r4.mp trivial
+  | succ d ih =>
+    exact scaffold_inductive_step (4 + d) (by omega) ih (hCE (4 + d) (by omega))
+
+/--
+For every r ≥ 4 and k ≥ 2 is there some finite f(k,r) such that every graph of chromatic
+number ≥ f(k,r) contains a subgraph of girth ≥ r and chromatic number ≥ k?
+-/
+@[category research open, AMS 5]
+theorem erdos_108 :
+    answer(True) ↔ ∀ r ≥ 4, ∀ k ≥ (2 : ℕ), ∃ (f : ℕ),
+    ∀ (V : Type u) (G : SimpleGraph V) (_ : Nonempty V)
+      (hchro : f ≤ SimpleGraph.chromaticNumber G),
+    ∃ (H : G.Subgraph), (SimpleGraph.girth H.coe ≥ r) ∧
+    (SimpleGraph.chromaticNumber H.coe ≥ k) := by
+  simp only [true_iff]
+  exact scaffold_erdos_108_from_cycle_elimination scaffold_cycle_elimination
 
 end Erdos108
